@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+uploads/*
+!uploads/.gitkeep
+.dart_tool/
+.packages
+build/
+.idea/
+.vscode/

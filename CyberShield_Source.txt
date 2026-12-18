@@ -1,0 +1,2737 @@
+﻿
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\web\src\api.js ==========
+
+import axios from 'axios';
+const api = axios.create({baseURL:import.meta.env.VITE_API_URL || '/api'});
+api.interceptors.request.use(c=>{const t=localStorage.getItem('cs_token'); if(t)c.headers.Authorization=`Bearer ${t}`; return c;});
+export default api;
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\web\src\App.jsx ==========
+
+
+import React, { useEffect, useState } from 'react';
+import { Routes, Route, Navigate, Link } from 'react-router-dom';
+import {
+  ShieldCheck,
+  LayoutDashboard,
+  FileSearch,
+  Link2,
+  MapPinned,
+  Users as UsersIcon,
+  LogOut,
+  RefreshCw,
+  AlertTriangle,
+  CheckCircle
+} from 'lucide-react';
+import api from './api';
+import {
+  MapContainer,
+  TileLayer,
+  Marker,
+  Popup,
+  Circle
+} from 'react-leaflet';
+import 'leaflet/dist/leaflet.css';
+
+function Login({ onLogin }) {
+  const [mode, setMode] = useState('login');
+  const [form, setForm] = useState({ name: '', email: '', password: '' });
+  const [err, setErr] = useState('');
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setErr('');
+
+    try {
+      const { data } = await api.post(`/auth/${mode}`, form);
+
+      localStorage.setItem('cs_token', data.token);
+      localStorage.setItem('cs_user', JSON.stringify(data.user));
+
+      onLogin(data.user);
+    } catch (e) {
+      setErr(
+        e.response?.data?.message ||
+        'Unable to connect. Start the API and MongoDB.'
+      );
+    }
+  };
+
+  return (
+    <div className="auth">
+      <div className="auth-card">
+        <div className="brand">
+          <ShieldCheck /> CyberShield
+        </div>
+
+        <h1>
+          {mode === 'login' ? 'Welcome back' : 'Create citizen account'}
+        </h1>
+
+        <p className="muted">
+          Cyber fraud reporting & investigation
+        </p>
+
+        <form onSubmit={submit}>
+          {mode === 'register' && (
+            <input
+              placeholder="Full name"
+              required
+              value={form.name}
+              onChange={(e) =>
+                setForm({ ...form, name: e.target.value })
+              }
+            />
+          )}
+
+          <input
+            type="email"
+            placeholder="Email address"
+            required
+            value={form.email}
+            onChange={(e) =>
+              setForm({ ...form, email: e.target.value })
+            }
+          />
+
+          <input
+            type="password"
+            placeholder="Password (8+ characters)"
+            required
+            minLength="8"
+            value={form.password}
+            onChange={(e) =>
+              setForm({ ...form, password: e.target.value })
+            }
+          />
+
+          {err && <div className="error">{err}</div>}
+
+          <button className="primary wide">
+            {mode === 'login' ? 'Sign in' : 'Register'}
+          </button>
+        </form>
+
+        <button
+          className="linkbtn"
+          onClick={() => {
+            setMode(mode === 'login' ? 'register' : 'login');
+            setErr('');
+          }}
+        >
+          {mode === 'login'
+            ? 'Create a citizen account'
+            : 'Already have an account? Sign in'}
+        </button>
+
+        <p className="hint">
+          Admin demo: run <code>npm run seed:admin</code> in server,
+          then use admin@cybershield.local / ChangeMe123!
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Shell({ user, onLogout, children }) {
+  const nav = [
+    ['Dashboard', '/', LayoutDashboard],
+    ['Reports', '/reports', FileSearch],
+    ['Phishing Check', '/phishing', ShieldCheck],
+    ['Crypto Tracker', '/crypto', Link2],
+    ['Cybercrime Map', '/analytics', MapPinned]
+  ];
+
+  if (user.role === 'admin') {
+    nav.push(['Manage Users', '/users', UsersIcon]);
+  }
+
+  return (
+    <div className="layout">
+      <aside>
+        <div className="brand">
+          <ShieldCheck /> CyberShield
+        </div>
+
+        <div className="navlabel">WORKSPACE</div>
+
+        {nav.map(([n, p, I]) => (
+          <Link key={p} to={p} className="nav">
+            <I size={18} />
+            {n}
+          </Link>
+        ))}
+
+        <div className="sidebottom">
+          <div className="userchip">
+            <div className="avatar">{user.name?.[0]}</div>
+            <div>
+              <b>{user.name}</b>
+              <small>{user.role}</small>
+            </div>
+          </div>
+
+          <button className="logout" onClick={onLogout}>
+            <LogOut size={16} /> Sign out
+          </button>
+        </div>
+      </aside>
+
+      <main>
+        <header>
+          <div>
+            <span className="muted">CyberShield / </span>
+            {user.role}
+          </div>
+          <span className="pill">{user.role.toUpperCase()}</span>
+        </header>
+
+        <div className="content">{children}</div>
+      </main>
+    </div>
+  );
+}
+
+
+function ManageUsers() {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [message, setMessage] = useState('');
+
+  const loadUsers = async () => {
+    setLoading(true);
+    setErr('');
+
+    try {
+      const res = await api.get('/admin/users');
+      setUsers(res.data.users || []);
+    } catch (e) {
+      setErr(e.response?.data?.message || 'Could not load users');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
+
+  const toggleUser = async (user) => {
+    setErr('');
+    setMessage('');
+
+    try {
+      const res = await api.patch(`/admin/users/${user._id}`, {
+        active: !user.active
+      });
+
+      setUsers((prev) =>
+        prev.map((u) =>
+          u._id === user._id ? res.data.user : u
+        )
+      );
+
+      setMessage(
+        `${user.name} ${!user.active ? 'activated' : 'deactivated'} successfully.`
+      );
+    } catch (e) {
+      setErr(e.response?.data?.message || 'Could not update user');
+    }
+  };
+
+  return (
+    <>
+      <div className="pagehead">
+        <div>
+          <h1>Manage Users</h1>
+          <p>View and manage registered CyberShield accounts.</p>
+        </div>
+
+        <button className="secondary" onClick={loadUsers}>
+          <RefreshCw size={16} /> Refresh
+        </button>
+      </div>
+
+      <div className="stats">
+        <Stat
+          label="Total Users"
+          value={users.length}
+          icon={<UsersIcon />}
+        />
+
+        <Stat
+          label="Active Users"
+          value={users.filter((u) => u.active).length}
+          icon={<CheckCircle />}
+        />
+
+        <Stat
+          label="Inactive Users"
+          value={users.filter((u) => !u.active).length}
+          icon={<AlertTriangle />}
+        />
+      </div>
+
+      {err && <div className="error">{err}</div>}
+      {message && <div className="notice">{message}</div>}
+
+      <div className="panel">
+        <h2>Registered Users</h2>
+
+        {loading ? (
+          <Empty text="Loading users..." />
+        ) : users.length === 0 ? (
+          <Empty text="No registered users found." />
+        ) : (
+          <div className="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Joined</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u._id}>
+                    <td>{u.name}</td>
+                    <td>{u.email}</td>
+                    <td>{u.role}</td>
+                    <td>
+                      <span className="status">
+                        {u.active ? 'Active' : 'Inactive'}
+                      </span>
+                    </td>
+                    <td>
+                      {u.createdAt
+                        ? new Date(u.createdAt).toLocaleDateString()
+                        : 'â€”'}
+                    </td>
+                    <td>
+                      <button
+                        className={u.active ? 'secondary' : 'primary'}
+                        onClick={() => toggleUser(u)}
+                      >
+                        {u.active ? 'Deactivate' : 'Activate'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Dashboard({ user }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
+
+  const load = () =>
+    api.get('/intelligence/analytics')
+      .then((r) => {
+        setData(r.data);
+        setErr('');
+      })
+      .catch((e) =>
+        setErr(e.response?.data?.message || 'Unable to load dashboard')
+      );
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  return (
+    <>
+      <div className="pagehead">
+        <div>
+          <h1>Dashboard</h1>
+          <p>
+            Welcome, {user.name}. Here's your cyber-fraud overview.
+          </p>
+        </div>
+
+        <button className="secondary" onClick={load}>
+          <RefreshCw size={16} /> Refresh
+        </button>
+      </div>
+
+      {err && <div className="error">{err}</div>}
+
+      <div className="stats">
+        <Stat
+          label="Total reports"
+          value={data?.total ?? 'â€”'}
+          icon={<FileSearch />}
+        />
+
+        <Stat
+          label="Categories"
+          value={data?.byCategory?.length ?? 'â€”'}
+          icon={<ShieldCheck />}
+        />
+
+        <Stat
+          label="Status types"
+          value={data?.byStatus?.length ?? 'â€”'}
+          icon={<CheckCircle />}
+        />
+
+        <Stat
+          label="Account role"
+          value={user.role}
+          icon={<UsersIcon />}
+        />
+      </div>
+
+      <div className="panel">
+        <h2>Recent reports</h2>
+
+        {data?.recent?.length ? (
+          <ReportTable reports={data.recent} />
+        ) : (
+          <Empty text="No reports yet. Citizen reports will appear here." />
+        )}
+      </div>
+
+      <div className="notice">
+        <AlertTriangle size={18} />
+        Risk scores and blockchain indicators are informational and must be
+        reviewed by an investigator.
+      </div>
+    </>
+  );
+}
+
+function Stat({ label, value, icon }) {
+  return (
+    <div className="stat">
+      <div className="staticon">{icon}</div>
+      <div className="muted">{label}</div>
+      <strong>{value}</strong>
+    </div>
+  );
+}
+
+function Empty({ text }) {
+  return <div className="empty">{text}</div>;
+}
+
+function ReportTable({ reports }) {
+  return (
+    <div className="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Reference</th>
+            <th>Category</th>
+            <th>Status</th>
+            <th>Created</th>
+          </tr>
+        </thead>
+
+        <tbody>
+          {reports.map((r) => (
+            <tr key={r._id || r.referenceId}>
+              <td>{r.referenceId}</td>
+              <td>{r.category}</td>
+              <td>
+                <span className="status">{r.status}</span>
+              </td>
+              <td>{new Date(r.createdAt).toLocaleDateString()}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Reports({ user }) {
+  const categories = [
+    'Phishing',
+    'Crypto Fraud',
+    'Investment Scam',
+    'UPI/Payment Fraud',
+    'Identity Impersonation',
+    'Other'
+  ];
+
+  const [reports, setReports] = useState([]);
+  const [err, setErr] = useState('');
+  const [message, setMessage] = useState('');
+  const [status, setStatus] = useState('');
+  const [selected, setSelected] = useState(null);
+  const [note, setNote] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [evidence, setEvidence] = useState([]);
+  const [form, setForm] = useState({
+    category: 'Phishing',
+    title: '',
+    description: '',
+    suspiciousUrl: '',
+    walletAddress: '',
+    city: '',
+    district: '',
+    state: '',
+    lat: '',
+    lng: ''
+  });
+
+  const load = () =>
+    api.get('/reports', { params: status ? { status } : {} })
+      .then((r) => {
+        setReports(r.data.reports || []);
+        setErr('');
+      })
+      .catch((e) =>
+        setErr(e.response?.data?.message || 'Could not load reports')
+      );
+
+  useEffect(() => {
+    load();
+  }, [status]);
+
+  const changeForm = (e) => {
+    setForm({ ...form, [e.target.name]: e.target.value });
+  };
+
+  const submitReport = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setErr('');
+    setMessage('');
+
+    try {
+      const body = new FormData();
+      Object.entries(form).forEach(([key, value]) => {
+        if (value !== '') body.append(key, value);
+      });
+      Array.from(evidence).slice(0, 3).forEach((file) => {
+        body.append('evidence', file);
+      });
+
+      await api.post('/reports', body);
+      setMessage('Report submitted successfully.');
+      setForm({
+        category: 'Phishing', title: '', description: '', suspiciousUrl: '',
+        walletAddress: '', city: '', district: '', state: '', lat: '', lng: ''
+      });
+      setEvidence([]);
+      setShowForm(false);
+      await load();
+    } catch (e) {
+      setErr(e.response?.data?.message || 'Could not submit report');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const update = async (id, s) => {
+    await api.patch(`/reports/${id}/status`, { status: s });
+    await load();
+  };
+
+  const addNote = async () => {
+    if (!note.trim() || !selected) return;
+
+    try {
+      await api.post(`/reports/${selected._id}/notes`, { text: note });
+      setNote('');
+      setMessage('Investigation note added.');
+    } catch (e) {
+      setErr(e.response?.data?.message || 'Could not save note');
+    }
+  };
+
+  return (
+    <>
+      <div className="pagehead">
+        <div>
+          <h1>Cybercrime Reports</h1>
+          <p>Submit a cybercrime incident or review submitted reports.</p>
+        </div>
+        <button className="primary" onClick={() => {
+          setShowForm(!showForm);
+          setErr('');
+          setMessage('');
+        }}>
+          {showForm ? 'Close form' : 'ï¼‹ Create report'}
+        </button>
+      </div>
+
+      {err && <div className="error">{err}</div>}
+      {message && <div className="notice">{message}</div>}
+
+      {showForm && (
+        <div className="panel">
+          <h2>Submit a cybercrime report</h2>
+          <p className="hint">Enter accurate incident details. Add the location where the incident occurred, if known.</p>
+          <form onSubmit={submitReport}>
+            <label>Incident category</label>
+            <select name="category" value={form.category} onChange={changeForm} required>
+              {categories.map((category) => <option key={category} value={category}>{category}</option>)}
+            </select>
+
+            <label>Report title</label>
+            <input name="title" value={form.title} onChange={changeForm} maxLength="120" placeholder="Short title of the incident" required />
+
+            <label>Description</label>
+            <textarea name="description" value={form.description} onChange={changeForm} maxLength="3000" rows="5" placeholder="Explain what happened, when it happened, and any relevant details" required />
+
+            <label>Suspicious URL (optional)</label>
+            <input name="suspiciousUrl" value={form.suspiciousUrl} onChange={changeForm} placeholder="https://..." />
+
+            <label>Wallet address (optional)</label>
+            <input name="walletAddress" value={form.walletAddress} onChange={changeForm} placeholder="Crypto wallet address" />
+
+            <h3>Incident location (optional)</h3>
+            <div className="grid2">
+              <input name="city" value={form.city} onChange={changeForm} placeholder="City" />
+              <input name="district" value={form.district} onChange={changeForm} placeholder="District" />
+              <input name="state" value={form.state} onChange={changeForm} placeholder="State" />
+              <input name="lat" type="number" step="any" value={form.lat} onChange={changeForm} placeholder="Latitude (optional)" />
+              <input name="lng" type="number" step="any" value={form.lng} onChange={changeForm} placeholder="Longitude (optional)" />
+            </div>
+            <p className="hint">Only provide coordinates if you know the actual incident location. Do not guess.</p>
+
+            <label>Evidence files (maximum 3)</label>
+            <input type="file" multiple accept=".jpg,.jpeg,.png,.pdf,.txt" onChange={(e) => setEvidence(Array.from(e.target.files || []).slice(0, 3))} />
+            <small className="hint">Selected files: {evidence.length}/3</small>
+
+            <button className="primary" disabled={submitting}>
+              {submitting ? 'Submitting...' : 'Submit report'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      <div className="pagehead">
+        <div><h2>Submitted reports</h2></div>
+        <select value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">All statuses</option>
+          {['Submitted', 'Under Review', 'Investigation', 'Resolved', 'Closed'].map((x) => <option key={x} value={x}>{x}</option>)}
+        </select>
+      </div>
+
+      <div className="panel">
+        <div className="tablewrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Reference</th>
+                <th>Title</th>
+                <th>Category</th>
+                <th>Reporter</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reports.map((r) => (
+                <tr key={r._id}>
+                  <td>{r.referenceId}</td>
+                  <td>{r.title}</td>
+                  <td>{r.category}</td>
+                  <td>{r.reporter?.name || 'You'}</td>
+                  <td><span className="status">{r.status}</span></td>
+                  <td><button className="tiny" onClick={() => setSelected(r)}>Open</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!reports.length && <Empty text="No reports found. Use Create report to submit an incident." />}
+      </div>
+
+      {selected && (
+        <div className="modalback">
+          <div className="modal">
+            <button className="close" onClick={() => setSelected(null)}>Ã—</button>
+            <h2>{selected.referenceId}</h2>
+            <h3>{selected.title}</h3>
+            <p>{selected.description}</p>
+            <p><b>Category:</b> {selected.category}</p>
+            <p><b>URL:</b> {selected.suspiciousUrl || 'â€”'}</p>
+            <p><b>Wallet:</b> {selected.walletAddress || 'â€”'}</p>
+            <p><b>Location:</b> {[selected.location?.city, selected.location?.district, selected.location?.state].filter(Boolean).join(', ') || 'Not supplied'}</p>
+            {selected.evidence?.length > 0 && (
+              <div>
+                <b>Evidence:</b>
+                {selected.evidence.map((file, index) => <p key={index}>{file.originalName}</p>)}
+              </div>
+            )}
+
+            {user.role !== 'citizen' && (
+              <>
+                
+<div className="report-actions">
+  <div className="form-group">
+    <label>Update Status</label>
+    <select
+      value={selected.status}
+      onChange={(e) => {
+        const nextStatus = e.target.value;
+        update(selected._id, nextStatus)
+          .then(() => setSelected({ ...selected, status: nextStatus }))
+          .catch((e) =>
+            setErr(e.response?.data?.message || 'Could not update status')
+          );
+      }}
+    >
+      {['Submitted', 'Under Review', 'Investigation', 'Resolved', 'Closed'].map((x) => (
+        <option key={x} value={x}>{x}</option>
+      ))}
+    </select>
+  </div>
+
+  <div className="form-group">
+    <label>Investigation Note</label>
+    <textarea
+      value={note}
+      onChange={(e) => setNote(e.target.value)}
+      placeholder="Add an internal note..."
+    />
+    <button className="primary" onClick={addNote}>
+      Save Note
+    </button>
+  </div>
+</div>
+
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Phishing() {
+  const [url, setUrl] = useState('');
+  const [result, setResult] = useState(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const run = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr('');
+    setResult(null);
+
+    try {
+      const r = await api.post('/intelligence/url-check', { url });
+      setResult(r.data);
+    } catch (e) {
+      setErr(e.response?.data?.message || 'Check failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="pagehead">
+        <div>
+          <h1>Phishing URL Check</h1>
+          <p>Check a suspicious link against available threat intelligence.</p>
+        </div>
+      </div>
+
+      <div className="panel narrow">
+        <form onSubmit={run}>
+          <label>Website URL</label>
+          <input
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://example.com"
+            required
+          />
+
+          <button className="primary" disabled={busy}>
+            {busy ? 'Checking...' : 'Analyze URL'}
+          </button>
+        </form>
+
+        {err && <div className="error">{err}</div>}
+
+        {result && (
+          <div className="result">
+            <span className={`risk ${result.risk.toLowerCase()}`}>
+              {result.risk} RISK
+            </span>
+
+            <h2>
+              {result.malicious
+                ? 'Threat indicator found'
+                : 'No confirmed threat match'}
+            </h2>
+
+            <p>
+              <b>Source:</b> {result.source} {result.demo ? '(DEMO)' : ''}
+            </p>
+
+            {result.reasons.map((x, i) => <p key={i}>â€¢ {x}</p>)}
+            <small>{result.checkedUrl}</small>
+          </div>
+        )}
+
+        <p className="hint">
+          A clean result does not guarantee a website is safe. Never enter
+          passwords or payment details on an untrusted site.
+        </p>
+      </div>
+    </>
+  );
+}
+
+function formatBaseUnits(rawValue, decimals, maxFractionDigits = 8) {
+  if (rawValue === null || rawValue === undefined || rawValue === '') {
+    return 'Not supplied';
+  }
+
+  try {
+    const raw = BigInt(String(rawValue));
+    const negative = raw < 0n;
+    const absolute = negative ? -raw : raw;
+    const divisor = 10n ** BigInt(decimals);
+    const whole = absolute / divisor;
+    const fraction = absolute % divisor;
+
+    let fractionText = fraction
+      .toString()
+      .padStart(decimals, '0')
+      .slice(0, maxFractionDigits)
+      .replace(/0+$/, '');
+
+    return `${negative ? '-' : ''}${whole.toString()}${
+      fractionText ? `.${fractionText}` : ''
+    }`;
+  } catch {
+    return String(rawValue);
+  }
+}
+
+function formatLabel(value) {
+  if (!value) return 'Unknown';
+
+  return String(value)
+    .replace(/[_-]/g, ' ')
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function Crypto() {
+  const [address, setAddress] = useState('');
+  const [chain, setChain] = useState('ethereum');
+  const [result, setResult] = useState(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [prices, setPrices] = useState(null);
+  const [priceErr, setPriceErr] = useState('');
+
+  useEffect(() => {
+    let active = true;
+
+    const loadPrices = async () => {
+      try {
+        const response = await api.get('/intelligence/crypto-prices');
+
+        if (active) {
+          setPrices(response.data);
+          setPriceErr('');
+        }
+      } catch (e) {
+        if (active) {
+          setPriceErr(
+            e.response?.data?.message || 'Live price data is unavailable'
+          );
+        }
+      }
+    };
+
+    loadPrices();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const run = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr('');
+    setResult(null);
+
+    try {
+      const r = await api.post('/intelligence/wallet-check', {
+        address: address.trim(),
+        chain
+      });
+      setResult(r.data);
+    } catch (e) {
+      setErr(e.response?.data?.message || 'Lookup failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectedCoin = chain === 'bitcoin'
+    ? prices?.prices?.bitcoin
+    : prices?.prices?.ethereum;
+
+  const balanceDecimals = chain === 'bitcoin' ? 8 : 18;
+  const balanceUnit = chain === 'bitcoin' ? 'BTC' : 'ETH';
+
+  const formattedBalance = result
+    ? formatBaseUnits(result.balance, balanceDecimals)
+    : null;
+
+  const estimatedValue =
+    formattedBalance &&
+    selectedCoin?.price !== undefined &&
+    formattedBalance !== 'Not supplied'
+      ? Number(formattedBalance) * Number(selectedCoin.price)
+      : null;
+
+  const money = (value) => {
+    if (
+      value === null ||
+      value === undefined ||
+      !Number.isFinite(Number(value))
+    ) {
+      return 'Not available';
+    }
+
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: (prices?.currency || 'usd').toUpperCase(),
+      maximumFractionDigits: 2
+    }).format(Number(value));
+  };
+
+  return (
+    <>
+      <div className="pagehead">
+        <div>
+          <h1>Crypto Wallet Tracker</h1>
+          <p>Inspect publicly available blockchain activity and live market prices.</p>
+        </div>
+      </div>
+
+      <div className="panel">
+        <h2>Live cryptocurrency prices</h2>
+
+        {priceErr && <div className="error">{priceErr}</div>}
+
+        {prices?.prices ? (
+          <div className="stats">
+            {[
+              ['Bitcoin', prices.prices.bitcoin],
+              ['Ethereum', prices.prices.ethereum]
+            ].map(([name, coin]) => (
+              <div className="stat" key={name}>
+                <div className="muted">
+                  {name} ({coin?.symbol || (name === 'Bitcoin' ? 'BTC' : 'ETH')})
+                </div>
+
+                <strong>{money(coin?.price)}</strong>
+
+                <small>
+                  24h change:{' '}
+                  {coin?.change24h === null || coin?.change24h === undefined
+                    ? 'Not available'
+                    : `${Number(coin.change24h).toFixed(2)}%`}
+                </small>
+              </div>
+            ))}
+          </div>
+        ) : (
+          !priceErr && <p className="hint">Loading live prices...</p>
+        )}
+
+        <small className="hint">
+          Price source: {prices?.source || 'CoinGecko'}.
+        </small>
+      </div>
+
+      <div className="panel narrow">
+        <form onSubmit={run}>
+          <label>Blockchain</label>
+
+          <select
+            value={chain}
+            onChange={(e) => {
+              setChain(e.target.value);
+              setResult(null);
+              setErr('');
+            }}
+          >
+            <option value="ethereum">Ethereum</option>
+            <option value="bitcoin">Bitcoin</option>
+          </select>
+
+          <label>Wallet address</label>
+
+          <input
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder="Paste wallet address"
+            required
+          />
+
+          <button className="primary" disabled={busy}>
+            {busy ? 'Looking up...' : 'Track wallet'}
+          </button>
+        </form>
+
+        {err && <div className="error">{err}</div>}
+
+        {result && (
+          <div className="result">
+            <span className="risk medium">
+              {result.demo ? 'DEMO DATA' : 'PUBLIC DATA'}
+            </span>
+
+            <h3>Wallet activity</h3>
+
+            <p><b>Chain:</b> {result.chain}</p>
+            <p className="break"><b>Address:</b> {result.address}</p>
+
+            <p>
+              <b>Balance:</b> {formattedBalance} {balanceUnit}
+            </p>
+
+            <p>
+              <b>Estimated wallet value:</b>{' '}
+              {estimatedValue === null
+                ? 'Not available'
+                : money(estimatedValue)}
+            </p>
+
+            <small className="hint">
+              Balance is converted from {chain === 'bitcoin' ? 'satoshi' : 'wei'}.
+              Estimated value uses the current market price and may change.
+            </small>
+
+            <h3>Recent transactions</h3>
+
+            {result.transactions?.length ? (
+              result.transactions.map((t, i) => (
+                <div className="tx" key={t.hash || i}>
+                  <b>Transaction {i + 1}</b>
+
+                  <p className="break">{t.hash}</p>
+
+                  <small>
+                    <div>
+                      Date: {t.timestamp
+                        ? new Date(t.timestamp).toLocaleString()
+                        : 'Timestamp unavailable'}
+                    </div>
+
+                    <div>
+                      Amount: {t.amount !== null && t.amount !== undefined
+                        ? `${formatBaseUnits(t.amount, balanceDecimals)} ${balanceUnit}`
+                        : 'Amount unavailable'}
+                    </div>
+
+                    <div>
+                      Direction: {formatLabel(t.direction)}
+                    </div>
+
+                    <div>
+                      Status: {formatLabel(t.status)}
+                    </div>
+                  </small>
+
+                  {t.explorerUrl && (
+                    <p>
+                      <a
+                        href={t.explorerUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        View on Blockchain Explorer â†—
+                      </a>
+                    </p>
+                  )}
+                </div>
+              ))
+            ) : (
+              <p className="hint">No transaction records were returned.</p>
+            )}
+
+            {result.note && <p className="hint">{result.note}</p>}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+
+
+function Analytics() {
+  const [data, setData] = useState(null);
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [locationSearch, setLocationSearch] = useState('');
+
+  useEffect(() => {
+    api.get('/intelligence/analytics')
+      .then((r) => setData(r.data))
+      .catch((e) => console.error('Analytics error:', e));
+  }, []);
+
+  const locations = (data?.locations || []).filter((r) => {
+    const lat = Number(r.location?.lat);
+    const lng = Number(r.location?.lng);
+
+    return Number.isFinite(lat) && Number.isFinite(lng) &&
+      lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+  });
+  const filteredLocations = locations.filter((report) => {
+  const categoryMatch =
+    categoryFilter === 'All' || report.category === categoryFilter;
+
+  const statusMatch =
+    statusFilter === 'All' || report.status === statusFilter;
+
+  const reportDate = report.createdAt
+    ? new Date(report.createdAt)
+    : null;
+
+  const fromMatch =
+    !dateFrom ||
+    (reportDate && reportDate >= new Date(dateFrom));
+
+  const toDate = dateTo ? new Date(dateTo + 'T23:59:59') : null;
+
+  const toMatch =
+    !dateTo ||
+    (reportDate && reportDate <= toDate);
+      const searchText = locationSearch.toLowerCase().trim();
+
+const locationMatch =
+  !searchText ||
+  (report.location?.city || '').toLowerCase().includes(searchText) ||
+  (report.location?.district || '').toLowerCase().includes(searchText);
+  return categoryMatch && statusMatch && fromMatch && toMatch && locationMatch;
+  });
+  const densityGroups = Object.values(
+  filteredLocations.reduce((groups, report) => {
+      const lat = Number(report.location.lat);
+      const lng = Number(report.location.lng);
+      const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+
+      if (!groups[key]) {
+        groups[key] = { lat, lng, count: 0, reports: [] };
+      }
+
+      groups[key].count++;
+      groups[key].reports.push(report);
+      return groups;
+    }, {})
+  );
+
+
+  const center = filteredLocations.length
+  ? [
+      Number(filteredLocations[0].location.lat),
+      Number(filteredLocations[0].location.lng)
+    ]
+  : [20.5937, 78.9629];
+
+  return (
+    <>
+      <div className="pagehead">
+        <div>
+          <h1>Cybercrime Intelligence</h1>
+          <p>Complaint patterns based on submitted reports.</p>
+        </div>
+      </div>
+
+      <div className="grid2">
+        <div className="panel">
+          <h2>Reports by category</h2>
+          {data?.byCategory?.length ? (
+            data.byCategory.map((x) => (
+              <div className="barrow" key={x._id}>
+                <span>{x._id}</span>
+                <div className="bar">
+                  <i style={{
+                    width: `${Math.max(4, x.count / Math.max(...data.byCategory.map(y => y.count)) * 100)}%`
+                  }} />
+                </div>
+                <b>{x.count}</b>
+              </div>
+            ))
+          ) : <Empty text="No category data yet." />}
+        </div>
+
+        <div className="panel">
+          <h2>Reports by status</h2>
+          {data?.byStatus?.length ? (
+            data.byStatus.map((x) => (
+              <div className="barrow" key={x._id}>
+                <span>{x._id}</span>
+                <div className="bar">
+                  <i style={{
+                    width: `${Math.max(4, x.count / Math.max(...data.byStatus.map(y => y.count)) * 100)}%`
+                  }} />
+                </div>
+                <b>{x.count}</b>
+              </div>
+            ))
+          ) : <Empty text="No status data yet." />}
+        </div>
+      </div>
+
+      <div className="panel" style={{ marginTop: 20 }}>
+        <h2>Cybercrime Geographical Map</h2>
+        <p>Geographical distribution and density of reported incidents.</p>
+
+  <div style={{ marginTop: 15, marginBottom: 15 }}>
+    <label><strong>Filter by Category:</strong></label>
+
+    <select
+      value={categoryFilter}
+      onChange={(e) => setCategoryFilter(e.target.value)}
+      style={{
+        marginLeft: 10,
+        padding: 8,
+        borderRadius: 6,
+        border: '1px solid #ccc'
+      }}
+    >
+      <option value="All">All Categories</option>
+      <option value="Phishing">Phishing</option>
+      <option value="Crypto Fraud">Crypto Fraud</option>
+      <option value="Investment Scam">Investment Scam</option>
+      <option value="UPI/Payment Fraud">UPI/Payment Fraud</option>
+      <option value="Identity Impersonation">Identity Impersonation</option>
+      <option value="Other">Other</option>
+    </select>
+    
+  </div>
+      {/* Date Filter */}
+<div style={{ marginTop: 15, marginBottom: 15 }}>
+  <label><strong>From Date:</strong></label>
+  <input
+    type="date"
+    value={dateFrom}
+    onChange={(e) => setDateFrom(e.target.value)}
+    style={{ marginLeft: 10, padding: 8 }}
+  />
+
+  <label style={{ marginLeft: 20 }}>
+    <strong>To Date:</strong>
+  </label>
+  <input
+    type="date"
+    value={dateTo}
+    onChange={(e) => setDateTo(e.target.value)}
+    style={{ marginLeft: 10, padding: 8 }}
+  />
+</div>
+{/* City / District Search */}
+<div style={{ marginTop: 15, marginBottom: 15 }}>
+  <label><strong>Search City / District:</strong></label>
+  <input
+    type="text"
+    placeholder="Enter city or district..."
+    value={locationSearch}
+    onChange={(e) => setLocationSearch(e.target.value)}
+    style={{
+      marginLeft: 10,
+      padding: 8,
+      borderRadius: 6,
+      border: '1px solid #ccc'
+    }}
+  />
+</div>
+<div>
+  <label>Filter by Status:</label>
+  <select
+    value={statusFilter}
+    onChange={(e) => setStatusFilter(e.target.value)}
+  >
+    <option value="All">All</option>
+    <option value="Submitted">Submitted</option>
+    <option value="Under Review">Under Review</option>
+    <option value="Investigation">Investigation</option>
+    <option value="Resolved">Resolved</option>
+    <option value="Closed">Closed</option>
+  </select>
+</div>
+
+        {locations.length > 0 ? (
+          <MapContainer
+            center={center}
+            zoom={locations.length === 1 ? 10 : 5}
+            scrollWheelZoom={true}
+            style={{
+              height: '450px',
+              width: '100%',
+              borderRadius: '10px',
+              marginTop: '15px'
+            }}
+          >
+            <TileLayer
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            />
+
+            {densityGroups.map((group, index) => (
+              <Circle
+                key={`density-${index}`}
+                center={[group.lat, group.lng]}
+                radius={250 + group.count * 150}
+                pathOptions={{
+                  color: group.count >= 5 ? '#dc2626' :
+                    group.count >= 3 ? '#ea580c' : '#eab308',
+                  fillColor: group.count >= 5 ? '#ef4444' :
+                    group.count >= 3 ? '#f97316' : '#facc15',
+                  fillOpacity: 0.25,
+                  weight: 2
+                }}
+              >
+                <Popup>
+                  <strong>Report Density</strong>
+                  <br />
+                  Reports in this area: {group.count}
+                </Popup>
+              </Circle>
+            ))}
+
+            {filteredLocations.map((report) => (
+              <Marker
+                key={report._id || report.referenceId}
+                position={[
+                  Number(report.location.lat),
+                  Number(report.location.lng)
+                ]}
+              >
+                <Popup>
+                  <strong>{report.category}</strong>
+                  <br />
+                  Reference: {report.referenceId}
+                  <br />
+                  Status: {report.status}
+                  <br />
+                  Title: {report.title}
+                  <br />
+                  City: {report.location.city || 'Not provided'}
+                  <br />
+                  District: {report.location.district || 'Not provided'}
+                  <br />
+                  State: {report.location.state || 'Not provided'}
+                </Popup>
+              </Marker>
+            ))}
+          </MapContainer>
+        ) : (
+          <Empty text="No reports with valid geographical coordinates yet." />
+        )}
+
+        <div style={{ marginTop: 15 }}>
+          <h3>Map Legend</h3>
+          <p>
+            <span style={{ color: '#eab308' }}>â—</span> Low density{' '}
+            <span style={{ color: '#ea580c' }}>â—</span> Medium density{' '}
+            <span style={{ color: '#dc2626' }}>â—</span> High density
+          </p>
+          <p><strong>Total reports with coordinates:</strong> {filteredLocations.length}</p>
+          <p><strong>Distinct report areas:</strong> {densityGroups.length}</p>
+        </div>
+      </div>
+
+      <div className="notice">
+        Density circles group reports with nearby coordinates rounded to
+        three decimal places. Individual markers show each report.
+        Only submitted geographical coordinates are used.
+      </div>
+    </>
+  );
+}
+
+
+export default function App() {
+  const [user, setUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('cs_user'));
+    } catch {
+      return null;
+    }
+  });
+
+  const logout = () => {
+    localStorage.removeItem('cs_token');
+    localStorage.removeItem('cs_user');
+    setUser(null);
+  };
+
+  if (!user) {
+    return <Login onLogin={setUser} />;
+  }
+
+  return (
+    <Shell user={user} onLogout={logout}>
+      <Routes>
+        <Route path="/" element={<Dashboard user={user} />} />
+        <Route path="/reports" element={<Reports user={user} />} />
+        <Route path="/phishing" element={<Phishing />} />
+        <Route path="/crypto" element={<Crypto />} />
+        <Route path="/analytics" element={<Analytics />} />
+
+        <Route
+  path="/users"
+  element={
+    user.role === 'admin'
+      ? <ManageUsers />
+      : <Navigate to="/" />
+  }
+/>
+
+        <Route path="*" element={<Navigate to="/" />} />
+      </Routes>
+    </Shell>
+  );
+}
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\web\src\main.jsx ==========
+
+import React from 'react'; import {createRoot} from 'react-dom/client'; import {BrowserRouter} from 'react-router-dom';
+import App from './App'; import './style.css';
+createRoot(document.getElementById('root')).render(<BrowserRouter><App/></BrowserRouter>);
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\web\src\style.css ==========
+
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
+:root{font-family:'DM Sans',sans-serif;color:#172033;background:#f5f7fb;font-synthesis:none}*{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer;border:0;border-radius:9px;padding:11px 15px;font-weight:700}.primary{background:#155eef;color:white}.primary:disabled{opacity:.6}.secondary{background:white;border:1px solid #dce2ec;color:#344054;display:flex;gap:8px;align-items:center}.wide{width:100%}.linkbtn{background:none;color:#155eef;padding:8px}.auth{min-height:100vh;display:grid;place-items:center;padding:20px;background:radial-gradient(circle at top left,#e3edff,#f7f9fc 55%)}.auth-card{width:min(430px,100%);background:white;padding:34px;border:1px solid #e5eaf2;border-radius:20px;box-shadow:0 18px 60px #1e355511}.brand{font:800 22px Manrope;display:flex;gap:10px;align-items:center;color:#174ea6}.brand svg{color:#155eef}.auth h1{font:800 27px Manrope;margin:28px 0 5px}.muted,.auth p{color:#667085}.auth form,.panel form{display:grid;gap:12px;margin-top:20px}.auth input,.panel input,.panel select,.panel textarea,.pagehead select{width:100%;padding:12px;border:1px solid #d8deea;border-radius:9px;background:white}.hint{font-size:12px;color:#667085;line-height:1.5;margin-top:20px}.layout{min-height:100vh;display:grid;grid-template-columns:245px 1fr}aside{background:#101c33;color:white;padding:24px 16px;display:flex;flex-direction:column;min-height:100vh}aside .brand{color:white;margin:0 8px 38px}aside .brand svg{color:#80aaff}.navlabel{font-size:10px;letter-spacing:1.4px;color:#8c9bb5;padding:0 12px 12px}.nav{display:flex;gap:12px;align-items:center;padding:12px;border-radius:9px;color:#c6d0e0;text-decoration:none;margin-bottom:5px;font-size:14px}.nav:hover,.nav.active{background:#223453;color:white}.sidebottom{margin-top:auto}.userchip{display:flex;gap:10px;align-items:center;padding:12px 4px;border-top:1px solid #31405a}.userchip small{display:block;color:#aab6c9;text-transform:capitalize;margin-top:3px}.avatar{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#315a99}.logout{background:transparent;color:#cbd5e1;display:flex;align-items:center;gap:8px}.layout main{min-width:0}header{height:65px;background:white;border-bottom:1px solid #e7ebf2;display:flex;align-items:center;justify-content:space-between;padding:0 32px}.pill,.status{font-size:10px;font-weight:800;letter-spacing:.5px;background:#edf3ff;color:#2454a6;border-radius:20px;padding:6px 9px}.content{padding:30px;max-width:1500px;margin:auto}.pagehead{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:24px}.pagehead h1{font:800 28px Manrope;margin:0 0 6px}.pagehead p{margin:0;color:#667085}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:22px}.stat,.panel{background:white;border:1px solid #e5eaf1;border-radius:14px;padding:20px}.stat strong{display:block;font:800 25px Manrope;margin-top:7px;text-transform:capitalize}.staticon{color:#155eef;background:#edf3ff;width:38px;height:38px;display:grid;place-items:center;border-radius:10px;margin-bottom:15px}.panel{margin-bottom:20px}.panel h2{font:700 17px Manrope;margin:0 0 18px}.narrow{max-width:680px}.panel label{font-size:13px;font-weight:700;color:#344054}.panel form button{justify-self:start}.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}th{color:#667085;font-size:11px;text-transform:uppercase;letter-spacing:.5px}td,th{padding:13px 11px;border-bottom:1px solid #edf0f5;white-space:nowrap}.tiny{padding:7px 10px;background:#edf3ff;color:#155eef}.empty{padding:25px;text-align:center;color:#98a2b3}.notice{display:flex;gap:10px;align-items:flex-start;padding:14px;background:#fff8e7;border:1px solid #f5e5b9;color:#805b0b;border-radius:10px;font-size:13px;margin-top:18px}.error{background:#fff0f0;color:#b42318;padding:10px;border-radius:8px;font-size:13px;margin:12px 0}.result{border:1px solid #e5eaf1;background:#fafcff;border-radius:12px;padding:18px;margin-top:20px}.result h2{margin:14px 0 6px}.risk{font-size:11px;font-weight:800;border-radius:20px;padding:6px 10px;background:#e8f5ee;color:#18794e}.risk.high{background:#ffebeb;color:#b42318}.risk.medium{background:#fff4dc;color:#946200}.risk.unknown{background:#edf0f5;color:#475467}.tx{padding:12px;border:1px solid #e6eaf1;border-radius:9px;margin:10px 0;overflow-wrap:anywhere}.tx p{font-size:12px;overflow-wrap:anywhere}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}.barrow{display:grid;grid-template-columns:130px 1fr 25px;gap:10px;align-items:center;margin:15px 0;font-size:12px}.bar{height:9px;border-radius:10px;background:#edf0f5;overflow:hidden}.bar i{display:block;height:100%;background:#3878e8;border-radius:10px}.modalback{position:fixed;inset:0;background:#0b173b88;display:grid;place-items:center;padding:20px;z-index:5}.modal{position:relative;background:white;border-radius:16px;padding:26px;width:min(600px,100%);max-height:90vh;overflow:auto}.modal h2{margin-top:0}.modal textarea{min-height:80px}.close{position:absolute;right:12px;top:12px;background:#f0f2f6;font-size:20px;padding:4px 11px}.break{overflow-wrap:anywhere}@media(max-width:900px){.layout{grid-template-columns:1fr}aside{min-height:auto;padding:14px;position:static}aside .brand{margin:0 8px 14px}.navlabel,.sidebottom{display:none}aside{display:flex;flex-direction:row;flex-wrap:wrap;gap:5px}.nav{padding:9px;font-size:12px;margin:0}header{padding:0 18px}.content{padding:20px}.stats{grid-template-columns:repeat(2,1fr)}}@media(max-width:600px){.stats,.grid2{grid-template-columns:1fr}.pagehead{align-items:flex-start;flex-direction:column}.content{padding:14px}.pagehead h1{font-size:23px}}
+
+.report-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  margin-top: 16px;
+}
+
+.report-actions .form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.report-actions label {
+  display: block;
+  font-weight: 600;
+}
+
+.report-actions select,
+.report-actions textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.report-actions textarea {
+  min-height: 90px;
+  resize: vertical;
+}
+
+.report-actions button {
+  align-self: flex-end;
+  margin-top: 4px;
+}
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\seedAdmin.js ==========
+
+require('dotenv').config();
+const mongoose = require('mongoose');
+const bcrypt = require('bcryptjs');
+const User = require('./models/User');
+(async () => {
+  await mongoose.connect(process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/cybershield');
+  const email = 'admin@cybershield.local';
+  const passwordHash = await bcrypt.hash('ChangeMe123!', 12);
+  await User.findOneAndUpdate({ email }, { name: 'CyberShield Admin', email, passwordHash, role: 'admin', active: true }, { upsert: true, new: true });
+  console.log('Admin ready: admin@cybershield.local / ChangeMe123! â€” change this password after login.');
+  await mongoose.disconnect();
+})().catch(e => { console.error(e); process.exit(1); });
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\server.js ==========
+
+
+require('dotenv').config();
+
+const dns = require('dns');
+dns.setServers(['8.8.8.8', '8.8.4.4']);
+
+const express = require('express');
+const mongoose = require('mongoose');
+const cors = require('cors');
+const helmet = require('helmet');
+const morgan = require('morgan');
+const rateLimit = require('express-rate-limit');
+const path = require('path');
+
+const authRoutes = require('./routes/auth');
+const reportRoutes = require('./routes/reports');
+const intelligenceRoutes = require('./routes/intelligence');
+const adminRoutes = require('./routes/admin');
+
+const app = express();
+
+app.use(helmet({
+  crossOriginResourcePolicy: {
+    policy: 'cross-origin'
+  }
+}));
+
+app.use(cors({
+  origin: process.env.CLIENT_ORIGIN
+    ? process.env.CLIENT_ORIGIN.split(',')
+    : true
+}));
+
+app.use(express.json({ limit: '1mb' }));
+app.use(morgan('dev'));
+
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+
+app.use('/api', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300
+}));
+
+app.get('/api/health', (req, res) => {
+  res.json({
+    ok: true,
+    service: 'CyberShield API',
+    demoMode: process.env.DEMO_MODE === 'true'
+  });
+});
+
+app.use('/api/auth', authRoutes);
+app.use('/api/reports', reportRoutes);
+app.use('/api/intelligence', intelligenceRoutes);
+app.use('/api/admin', adminRoutes);
+
+app.use((err, req, res, next) => {
+  console.error(err);
+
+  res.status(err.status || 500).json({
+    message: err.message || 'Server error'
+  });
+});
+
+const port = process.env.PORT || 5001;
+
+mongoose.connect(
+  process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/cybershield'
+)
+.then(() => {
+  console.log('MongoDB connected');
+
+  app.listen(port, () => {
+    console.log(`CyberShield API running at http://localhost:${port}`);
+  });
+})
+.catch(err => {
+  console.error('MongoDB connection failed:', err.message);
+  process.exit(1);
+});
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\middleware\auth.js ==========
+
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
+exports.protect = async (req, res, next) => {
+  try {
+    const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    if (!token) return res.status(401).json({ message: 'Login required' });
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'development_only_change_me');
+    const user = await User.findById(decoded.id).select('-passwordHash');
+    if (!user || !user.active) return res.status(401).json({ message: 'Account unavailable' });
+    req.user = user;
+    next();
+  } catch {
+    return res.status(401).json({ message: 'Invalid or expired session' });
+  }
+};
+exports.allow = (...roles) => (req, res, next) => {
+  if (!req.user || !roles.includes(req.user.role)) return res.status(403).json({ message: 'Insufficient permissions' });
+  next();
+};
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\models\Report.js ==========
+
+const mongoose = require('mongoose');
+const reportSchema = new mongoose.Schema({
+  referenceId: { type: String, unique: true, index: true },
+  reporter: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  category: { type: String, enum: ['Phishing', 'Crypto Fraud', 'Investment Scam', 'UPI/Payment Fraud', 'Identity Impersonation', 'Other'], required: true },
+  title: { type: String, required: true, maxlength: 120 },
+  description: { type: String, required: true, maxlength: 3000 },
+  suspiciousUrl: { type: String, default: '' },
+  walletAddress: { type: String, default: '' },
+  location: { city: String, district: String, state: String, lat: Number, lng: Number },
+  evidence: [{ filename: String, originalName: String, mimetype: String, size: Number }],
+  status: { type: String, enum: ['Submitted', 'Under Review', 'Investigation', 'Resolved', 'Closed'], default: 'Submitted' },
+  priority: { type: String, enum: ['Low', 'Medium', 'High'], default: 'Medium' },
+  assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  notes: [{ author: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, text: String, createdAt: { type: Date, default: Date.now } }],
+  indicators: [{ type: String }]
+}, { timestamps: true });
+module.exports = mongoose.model('Report', reportSchema);
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\models\User.js ==========
+
+const mongoose = require('mongoose');
+const userSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, maxlength: 80 },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+  passwordHash: { type: String, required: true },
+  role: { type: String, enum: ['citizen', 'investigator', 'admin'], default: 'citizen' },
+  active: { type: Boolean, default: true }
+}, { timestamps: true });
+module.exports = mongoose.model('User', userSchema);
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\routes\admin.js ==========
+
+const router = require('express').Router();
+const bcrypt = require('bcryptjs');
+const User = require('../models/User');
+const Report = require('../models/Report');
+const { protect, allow } = require('../middleware/auth');
+router.use(protect, allow('admin'));
+router.post('/investigators', async (req, res) => {
+  try {
+    const { name, email, password } = req.body;
+    if (!name || !email || !password || password.length < 8) return res.status(400).json({ message: 'Name, email and password (8+ chars) required' });
+    if (await User.findOne({ email: email.toLowerCase() })) return res.status(409).json({ message: 'Email already exists' });
+    const user = await User.create({ name, email, passwordHash: await bcrypt.hash(password,12), role: 'investigator' });
+    res.status(201).json({ user: { id:user._id, name:user.name, email:user.email, role:user.role } });
+  } catch { res.status(500).json({ message: 'Could not create investigator' }); }
+});
+router.get('/users', async (req,res) => {
+  const users = await User.find().select('name email role active createdAt').sort({createdAt:-1}).limit(300);
+  res.json({users});
+});
+router.patch('/users/:id', async (req,res) => {
+  if (typeof req.body.active !== 'boolean') return res.status(400).json({message:'active must be boolean'});
+  const user = await User.findByIdAndUpdate(req.params.id,{active:req.body.active},{new:true}).select('name email role active');
+  if (!user) return res.status(404).json({message:'User not found'});
+  res.json({user});
+});
+router.patch('/reports/:id/assign', async (req,res) => {
+  const investigator = await User.findOne({_id:req.body.investigatorId,role:'investigator',active:true});
+  if (!investigator) return res.status(400).json({message:'Active investigator not found'});
+  const report = await Report.findByIdAndUpdate(req.params.id,{assignedTo:investigator._id,status:'Under Review'},{new:true}).populate('assignedTo','name email');
+  if (!report) return res.status(404).json({message:'Report not found'});
+  res.json({report});
+});
+module.exports = router;
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\routes\auth.js ==========
+
+
+const router = require('express').Router();
+
+const { body, validationResult } = require('express-validator');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+
+const User = require('../models/User');
+const { protect } = require('../middleware/auth');
+
+// Generate JWT token
+const tokenFor = (user) => {
+  return jwt.sign(
+    {
+      id: user._id,
+      role: user.role
+    },
+    process.env.JWT_SECRET || 'development_only_change_me',
+    {
+      expiresIn: process.env.JWT_EXPIRES_IN || '7d'
+    }
+  );
+};
+
+// ===============================
+// REGISTER CITIZEN
+// ===============================
+
+router.post(
+  '/register',
+  [
+    body('name')
+      .trim()
+      .isLength({ min: 2, max: 80 }),
+
+    body('email')
+      .isEmail()
+      .normalizeEmail(),
+
+    body('password')
+      .isLength({ min: 8 })
+  ],
+  async (req, res) => {
+
+    const errors = validationResult(req);
+
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        message: 'Enter a valid name, email and password (8+ characters).'
+      });
+    }
+
+    try {
+
+      const { name, email, password } = req.body;
+
+      const existingUser = await User.findOne({ email });
+
+      if (existingUser) {
+        return res.status(409).json({
+          message: 'Email already registered'
+        });
+      }
+
+      const hashedPassword = await bcrypt.hash(password, 12);
+
+      const user = await User.create({
+        name,
+        email,
+        passwordHash: hashedPassword,
+        role: 'citizen'
+      });
+
+      res.status(201).json({
+        token: tokenFor(user),
+
+        user: {
+          id: user._id,
+          name: user.name,
+          email: user.email,
+          role: user.role
+        }
+      });
+
+    } catch (e) {
+
+      console.error('REGISTRATION ERROR:', e);
+
+      res.status(500).json({
+        message: 'Registration failed'
+      });
+
+    }
+  }
+);
+
+// ===============================
+// LOGIN
+// ===============================
+
+router.post('/login', async (req, res) => {
+
+  try {
+
+    const email = String(req.body.email || '')
+      .toLowerCase()
+      .trim();
+
+    const password = req.body.password || '';
+
+    if (!email || !password) {
+      return res.status(400).json({
+        message: 'Email and password are required'
+      });
+    }
+
+    console.log('Login attempt:', email);
+
+    const user = await User.findOne({ email });
+
+    if (!user) {
+      console.log('Login failed: User not found');
+
+      return res.status(401).json({
+        message: 'Invalid email or password'
+      });
+    }
+
+    if (!user.active) {
+      console.log('Login failed: User account inactive');
+
+      return res.status(401).json({
+        message: 'Invalid email or password'
+      });
+    }
+
+    const passwordMatch = await bcrypt.compare(
+      password,
+      user.passwordHash
+    );
+
+    if (!passwordMatch) {
+      console.log('Login failed: Password mismatch');
+
+      return res.status(401).json({
+        message: 'Invalid email or password'
+      });
+    }
+
+    const token = tokenFor(user);
+
+    console.log('Login successful:', email);
+
+    return res.json({
+      token,
+
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role
+      }
+    });
+
+  } catch (e) {
+
+    console.error('LOGIN ERROR:', e);
+
+    return res.status(500).json({
+      message: 'Login failed'
+    });
+
+  }
+
+});
+
+// ===============================
+// GET CURRENT USER
+// ===============================
+
+router.get('/me', protect, (req, res) => {
+
+  res.json({
+    user: req.user
+  });
+
+});
+
+module.exports = router;
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\routes\intelligence.js ==========
+
+
+const router = require('express').Router();
+const { protect } = require('../middleware/auth');
+const { checkUrl } = require('../services/urlCheck');
+const { checkWallet } = require('../services/walletCheck');
+const { getCryptoPrices } = require('../services/cryptoPrice');
+const Report = require('../models/Report');
+
+router.post('/url-check', protect, async (req, res) => {
+  try {
+    const result = await checkUrl(String(req.body.url || '').trim());
+    res.json(result);
+  } catch (e) {
+    res.status(400).json({ message: e.message });
+  }
+});
+
+router.post('/wallet-check', protect, async (req, res) => {
+  try {
+    const result = await checkWallet(
+      String(req.body.address || '').trim(),
+      req.body.chain || 'ethereum'
+    );
+    res.json(result);
+  } catch (e) {
+    res.status(400).json({ message: e.message });
+  }
+});
+
+// Live Bitcoin and Ethereum prices
+router.get('/crypto-prices', protect, async (req, res) => {
+  try {
+    const prices = await getCryptoPrices('usd');
+    res.json(prices);
+  } catch (e) {
+    console.error('Crypto price error:', e.message);
+    res.status(502).json({ message: 'Unable to fetch cryptocurrency prices' });
+  }
+});
+
+// Cybercrime analytics and report locations
+router.get('/analytics', protect, async (req, res) => {
+  try {
+    const match = req.user.role === 'citizen'
+      ? { reporter: req.user._id }
+      : {};
+
+    const locationMatch = {
+      ...match,
+      'location.lat': { $type: 'number' },
+      'location.lng': { $type: 'number' }
+    };
+
+    const [
+      total,
+      byCategory,
+      byStatus,
+      recent,
+      locations
+    ] = await Promise.all([
+      Report.countDocuments(match),
+
+      Report.aggregate([
+        { $match: match },
+        { $group: { _id: '$category', count: { $sum: 1 } } }
+      ]),
+
+      Report.aggregate([
+        { $match: match },
+        { $group: { _id: '$status', count: { $sum: 1 } } }
+      ]),
+
+      Report.find(match)
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .select('referenceId category status createdAt location'),
+
+      Report.find(locationMatch)
+        .select('referenceId category status createdAt location')
+        .limit(500)
+    ]);
+
+    res.json({
+      total,
+      byCategory,
+      byStatus,
+      recent,
+      locations
+    });
+
+  } catch (e) {
+    console.error('Analytics error:', e.message);
+    res.status(500).json({ message: 'Analytics unavailable' });
+  }
+});
+
+module.exports = router;
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\routes\reports.js ==========
+
+const router = require('express').Router();
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+const Report = require('../models/Report');
+const { protect, allow } = require('../middleware/auth');
+
+const uploadDir = path.join(__dirname, '../../uploads');
+fs.mkdirSync(uploadDir, { recursive: true });
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, uploadDir),
+  filename: (req, file, cb) => cb(null, `${Date.now()}-${Math.round(Math.random()*1e9)}${path.extname(file.originalname).slice(0,10)}`)
+});
+const upload = multer({ storage, limits: { fileSize: 5 * 1024 * 1024, files: 3 },
+  fileFilter: (req, file, cb) => cb(null, ['image/jpeg','image/png','application/pdf','text/plain'].includes(file.mimetype)) });
+
+router.post('/', protect, upload.array('evidence', 3), async (req, res) => {
+  try {
+    const { category, title, description, suspiciousUrl, walletAddress, city, district, state, lat, lng } = req.body;
+    if (!category || !title || !description) return res.status(400).json({ message: 'Category, title and description are required' });
+    const referenceId = `CS-${Date.now().toString(36).toUpperCase()}`;
+    const report = await Report.create({
+      referenceId, reporter: req.user._id, category, title: String(title).slice(0,120),
+      description: String(description).slice(0,3000), suspiciousUrl: suspiciousUrl || '',
+      walletAddress: walletAddress || '',
+      location: { city, district, state, lat: lat ? Number(lat) : undefined, lng: lng ? Number(lng) : undefined },
+      evidence: (req.files || []).map(f => ({ filename: f.filename, originalName: f.originalname, mimetype: f.mimetype, size: f.size })),
+      indicators: [suspiciousUrl, walletAddress].filter(Boolean)
+    });
+    res.status(201).json({ report });
+  } catch (e) { res.status(400).json({ message: 'Could not create report' }); }
+});
+router.get('/', protect, async (req, res) => {
+  const filter = req.user.role === 'citizen' ? { reporter: req.user._id } : {};
+  if (req.query.status) filter.status = req.query.status;
+  if (req.query.category) filter.category = req.query.category;
+  const reports = await Report.find(filter).populate('reporter','name email').populate('assignedTo','name email').sort({ createdAt: -1 }).limit(200);
+  res.json({ reports });
+});
+router.get('/:id', protect, async (req, res) => {
+  const report = await Report.findById(req.params.id).populate('reporter','name email').populate('assignedTo','name email').populate('notes.author','name');
+  if (!report) return res.status(404).json({ message: 'Report not found' });
+  if (req.user.role === 'citizen' && String(report.reporter._id) !== String(req.user._id)) return res.status(403).json({ message: 'Not permitted' });
+  res.json({ report });
+});
+router.patch('/:id/status', protect, allow('admin','investigator'), async (req, res) => {
+  const allowed = ['Submitted','Under Review','Investigation','Resolved','Closed'];
+  if (!allowed.includes(req.body.status)) return res.status(400).json({ message: 'Invalid status' });
+  const report = await Report.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true });
+  if (!report) return res.status(404).json({ message: 'Report not found' });
+  res.json({ report });
+});
+router.post('/:id/notes', protect, allow('admin','investigator'), async (req, res) => {
+  const text = String(req.body.text || '').trim();
+  if (!text) return res.status(400).json({ message: 'Note is required' });
+  const report = await Report.findByIdAndUpdate(req.params.id, { $push: { notes: { author: req.user._id, text: text.slice(0,1500) } } }, { new: true });
+  if (!report) return res.status(404).json({ message: 'Report not found' });
+  res.json({ report });
+});
+module.exports = router;
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\services\cryptoPrice.js ==========
+
+const BASE_URL = 'https://api.coingecko.com/api/v3';
+
+const SUPPORTED_COINS = ['bitcoin', 'ethereum'];
+
+exports.getCryptoPrices = async (vsCurrency = 'usd') => {
+  try {
+    const currency = String(vsCurrency || 'usd').toLowerCase();
+
+    // Keep currency input simple and prevent arbitrary query values.
+    if (!/^[a-z]{3,5}$/.test(currency)) {
+      throw new Error('Invalid currency. Use a code such as usd or inr.');
+    }
+
+    const apiKey = process.env.COINGECKO_API_KEY;
+
+    if (!apiKey) {
+      throw new Error('COINGECKO_API_KEY is missing from server/.env');
+    }
+
+    const params = new URLSearchParams({
+      ids: SUPPORTED_COINS.join(','),
+      vs_currencies: currency,
+      include_market_cap: 'true',
+      include_24hr_vol: 'true',
+      include_24hr_change: 'true',
+      include_last_updated_at: 'true'
+    });
+
+    const response = await fetch(
+      `${BASE_URL}/simple/price?${params.toString()}`,
+      {
+        method: 'GET',
+        headers: {
+          accept: 'application/json',
+          'x-cg-demo-api-key': apiKey
+        }
+      }
+    );
+
+    let data;
+
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error('CoinGecko returned an invalid response');
+    }
+
+    if (!response.ok) {
+      throw new Error(
+        data.error || data.status?.error_message ||
+        `CoinGecko API request failed: HTTP ${response.status}`
+      );
+    }
+
+    const formatCoin = (coinId, symbol, name) => {
+      const item = data[coinId];
+
+      if (!item || typeof item[currency] !== 'number') {
+        throw new Error(`Price data unavailable for ${name}`);
+      }
+
+      return {
+        id: coinId,
+        name,
+        symbol,
+        price: item[currency],
+        currency,
+        marketCap: item[`${currency}_market_cap`] ?? null,
+        volume24h: item[`${currency}_24h_vol`] ?? null,
+        change24h: item[`${currency}_24h_change`] ?? null,
+        lastUpdatedAt: item.last_updated_at
+          ? new Date(item.last_updated_at * 1000).toISOString()
+          : null
+      };
+    };
+
+    return {
+      success: true,
+      source: 'CoinGecko',
+      currency,
+      prices: {
+        bitcoin: formatCoin('bitcoin', 'BTC', 'Bitcoin'),
+        ethereum: formatCoin('ethereum', 'ETH', 'Ethereum')
+      }
+    };
+  } catch (error) {
+    console.error('CoinGecko Price Error:', error.message);
+    throw new Error(error.message || 'Unable to fetch cryptocurrency prices');
+  }
+};
+
+exports.getCryptoPrice = async (coinId, vsCurrency = 'usd') => {
+  const result = await exports.getCryptoPrices(vsCurrency);
+  const coin = String(coinId || '').toLowerCase();
+
+  if (!SUPPORTED_COINS.includes(coin)) {
+    throw new Error('Supported coins: bitcoin and ethereum');
+  }
+
+  return result.prices[coin];
+};
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\services\urlCheck.js ==========
+
+
+const https = require('https');
+const { URL } = require('url');
+
+// ======================================
+// 1. SUSPICIOUS URL PATTERN ANALYSIS
+// ======================================
+
+function analyzeUrl(parsed) {
+  const reasons = [];
+  let score = 0;
+
+  const text = (
+    parsed.hostname +
+    parsed.pathname +
+    parsed.search
+  ).toLowerCase();
+
+  const keywords = [
+    'login',
+    'verify',
+    'secure',
+    'bank',
+    'wallet',
+    'account',
+    'password',
+    'signin',
+    'confirm',
+    'update',
+    'claim',
+    'gift',
+    'free',
+    'payment'
+  ];
+
+  const matchedKeywords = keywords.filter(word =>
+    text.includes(word)
+  );
+
+  if (matchedKeywords.length >= 2) {
+    score += 2;
+
+    reasons.push(
+      `Suspicious URL keywords detected: ${matchedKeywords.join(', ')}.`
+    );
+  }
+
+  // IP address check
+  const isIpAddress =
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(parsed.hostname);
+
+  if (isIpAddress) {
+    score += 2;
+    reasons.push(
+      'Website uses an IP address instead of a domain name.'
+    );
+  }
+
+  // Punycode check
+  if (parsed.hostname.includes('xn--')) {
+    score += 2;
+    reasons.push(
+      'Internationalized or punycode domain detected.'
+    );
+  }
+
+  // Embedded username/password
+  if (parsed.username || parsed.password) {
+    score += 2;
+    reasons.push(
+      'URL contains embedded user information.'
+    );
+  }
+
+  // Subdomain check
+  const subdomains = parsed.hostname.split('.');
+
+  if (subdomains.length >= 5) {
+    score += 1;
+    reasons.push(
+      'URL contains an unusually large number of subdomains.'
+    );
+  }
+
+  // HTTP check
+  if (parsed.protocol === 'http:') {
+    score += 1;
+    reasons.push(
+      'Website uses HTTP instead of HTTPS.'
+    );
+  }
+
+  const analysis = {
+    suspicious: score >= 2,
+    score,
+    matchedKeywords,
+    reasons
+  };
+
+  console.log('URL PATTERN ANALYSIS:', analysis);
+
+  return analysis;
+}
+
+// ======================================
+// 2. BUILD FINAL RESULT
+// ======================================
+
+function buildResult(source, confirmedThreat, parsed, normalized) {
+  const analysis = analyzeUrl(parsed);
+
+  let risk;
+  let malicious;
+  let reasons = [];
+
+  if (confirmedThreat) {
+    risk = 'High';
+    malicious = true;
+
+    reasons.push(
+      'This URL matched a known threat in the provider database.'
+    );
+
+    reasons.push(...analysis.reasons);
+  } else if (analysis.suspicious) {
+    risk = 'Medium';
+    malicious = false;
+
+    reasons.push(
+      'No confirmed threat match was returned by the provider.'
+    );
+
+    reasons.push(...analysis.reasons);
+
+    reasons.push(
+      'This is a pattern-based warning, not a confirmed phishing verdict.'
+    );
+  } else {
+    risk = 'Low';
+    malicious = false;
+
+    reasons.push(
+      'No threat match returned. This does not guarantee safety.'
+    );
+  }
+
+  const finalResult = {
+    source,
+    demo: false,
+    risk,
+    malicious,
+    reasons,
+    checkedUrl: normalized
+  };
+
+  console.log('FINAL URL CHECK RESULT:', finalResult);
+
+  return finalResult;
+}
+
+// ======================================
+// 3. URLHAUS REQUEST
+// ======================================
+
+function postForm(host, path, data) {
+  return new Promise((resolve, reject) => {
+    const body = new URLSearchParams(data).toString();
+
+    const req = https.request(
+      {
+        hostname: host,
+        path,
+        method: 'POST',
+
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(body),
+          'User-Agent': 'CyberShield-Hackathon/1.0'
+        },
+
+        timeout: 10000
+      },
+
+      res => {
+        let raw = '';
+
+        res.on('data', data => {
+          raw += data;
+        });
+
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(raw));
+          } catch {
+            reject(
+              new Error('Invalid URLhaus provider response')
+            );
+          }
+        });
+      }
+    );
+
+    req.on('error', reject);
+
+    req.on('timeout', () => {
+      req.destroy(new Error('URLhaus provider timeout'));
+    });
+
+    req.write(body);
+    req.end();
+  });
+}
+
+// ======================================
+// 4. MAIN URL CHECK FUNCTION
+// ======================================
+
+exports.checkUrl = async input => {
+  let parsed;
+
+  // Validate URL
+  try {
+    parsed = new URL(input);
+  } catch {
+    throw new Error(
+      'Enter a complete URL including https://'
+    );
+  }
+
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error(
+      'Only HTTP/HTTPS URLs are supported'
+    );
+  }
+
+  const normalized = parsed.href;
+
+  // Run pattern analysis before provider checks
+  const analysis = analyzeUrl(parsed);
+
+  console.log('Checking URL:', normalized);
+
+  // ======================================
+  // 5. URLHAUS CHECK
+  // ======================================
+
+  try {
+    const result = await postForm(
+      'urlhaus-api.abuse.ch',
+      '/v1/url/',
+      { url: normalized }
+    );
+
+    if (result.query_status === 'ok') {
+      return buildResult(
+        'URLhaus',
+        true,
+        parsed,
+        normalized
+      );
+    }
+
+    if (result.query_status === 'no_results') {
+      return buildResult(
+        'URLhaus',
+        false,
+        parsed,
+        normalized
+      );
+    }
+
+    console.warn(
+      'URLhaus returned an unexpected status:',
+      result.query_status
+    );
+
+  } catch (error) {
+    console.warn(
+      'URLhaus unavailable:',
+      error.message
+    );
+  }
+
+  // ======================================
+  // 6. GOOGLE SAFE BROWSING CHECK
+  // ======================================
+
+  if (process.env.GOOGLE_SAFE_BROWSING_API_KEY) {
+    try {
+      const key =
+        process.env.GOOGLE_SAFE_BROWSING_API_KEY;
+
+      const endpoint =
+        `https://safebrowsing.googleapis.com/v4/threatMatches:find?key=${encodeURIComponent(key)}`;
+
+      const response = await fetch(endpoint, {
+        method: 'POST',
+
+        headers: {
+          'Content-Type': 'application/json'
+        },
+
+        body: JSON.stringify({
+          client: {
+            clientId: 'cybershield-demo',
+            clientVersion: '1.0'
+          },
+
+          threatInfo: {
+            threatTypes: [
+              'MALWARE',
+              'SOCIAL_ENGINEERING',
+              'UNWANTED_SOFTWARE'
+            ],
+
+            platformTypes: [
+              'ANY_PLATFORM'
+            ],
+
+            threatEntryTypes: [
+              'URL'
+            ],
+
+            threatEntries: [
+              { url: normalized }
+            ]
+          }
+        })
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+
+        console.error(
+          'Google Safe Browsing error:',
+          errorText
+        );
+
+        throw new Error(
+          `Google Safe Browsing request failed: ${response.status}`
+        );
+      }
+
+      const data = await response.json();
+
+      const bad =
+        Array.isArray(data.matches) &&
+        data.matches.length > 0;
+
+      return buildResult(
+        'Google Safe Browsing',
+        bad,
+        parsed,
+        normalized
+      );
+
+    } catch (error) {
+      console.error(
+        'Google Safe Browsing unavailable:',
+        error.message
+      );
+
+      throw new Error(
+        'Google Safe Browsing provider unavailable. Check API key, API access and internet connection.'
+      );
+    }
+  }
+
+  // ======================================
+  // 7. DEMO MODE
+  // ======================================
+
+  if (process.env.DEMO_MODE === 'true') {
+    return {
+      source: 'Demo heuristic',
+      demo: true,
+
+      risk: analysis.suspicious
+        ? 'Medium'
+        : 'Unknown',
+
+      malicious: false,
+
+      reasons: [
+        ...analysis.reasons,
+        'Demo-only pattern analysis. Not a real reputation verdict.'
+      ],
+
+      checkedUrl: normalized
+    };
+  }
+
+  // ======================================
+  // 8. NO PROVIDER CONFIGURED
+  // ======================================
+
+  throw new Error(
+    'No URL intelligence provider configured'
+  );
+};
+
+
+
+========== C:\Users\HASINI\Documents\java\CyberShield_Project\CyberShield\server\src\services\walletCheck.js ==========
+
+
+const BASE_URL = 'https://api.blockchain.info/explorer-gateway-kt';
+
+async function apiRequest(path, body) {
+  const headers = { 'Content-Type': 'application/json' };
+  const apiKey = process.env.BLOCKCHAIN_EXPLORER_API_KEY;
+
+  if (apiKey) headers['X-Explorer-Auth-Key'] = apiKey;
+
+  const response = await fetch(`${BASE_URL}${path}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body)
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || data.error ||
+      `Blockchain.com API error: ${response.status}`);
+  }
+
+  return data;
+}
+
+exports.checkWallet = async (address, chain = 'ethereum') => {
+  try {
+    address = String(address || '').trim();
+    chain = String(chain || 'ethereum').toLowerCase();
+
+    if (!address) throw new Error('Please enter a wallet address');
+
+    if (!['bitcoin', 'ethereum'].includes(chain)) {
+      throw new Error('Supported chains: Bitcoin and Ethereum');
+    }
+
+    // BITCOIN
+    if (chain === 'bitcoin') {
+      const validBitcoin =
+        /^(1[a-km-zA-HJ-NP-Z1-9]{25,34}|3[a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[a-zA-HJ-NP-Z0-9]{11,71})$/i;
+
+      if (!validBitcoin.test(address)) {
+        throw new Error('Invalid Bitcoin wallet address');
+      }
+
+      const wallet = await apiRequest('/btc/address', { address });
+
+      const txData = await apiRequest('/btc/address/transactions', {
+        address,
+        limit: 10,
+        offset: 0
+      });
+
+      const transactions = (txData.transactions || []).map(tx => {
+        const inputs = tx.inputs || [];
+        const outputs = tx.outputs || [];
+
+        const walletInputs = inputs.filter(
+          input => input.address?.toLowerCase() === address.toLowerCase()
+        );
+
+        const walletOutputs = outputs.filter(
+          output => output.address?.toLowerCase() === address.toLowerCase()
+        );
+
+        const sent = walletInputs.reduce(
+          (sum, input) => sum + BigInt(input.value || 0), 0n
+        );
+
+        const received = walletOutputs.reduce(
+          (sum, output) => sum + BigInt(output.value || 0), 0n
+        );
+
+        let direction = 'unknown';
+        let amount = received;
+
+        if (sent > 0n && received > 0n) {
+          direction = 'self';
+          amount = received;
+        } else if (sent > 0n) {
+          direction = 'outgoing';
+          amount = sent;
+        } else if (received > 0n) {
+          direction = 'incoming';
+          amount = received;
+        }
+
+        return {
+          hash: tx.txId || null,
+          timestamp: tx.time
+            ? new Date(tx.time * 1000).toISOString()
+            : null,
+          direction,
+          amount: amount.toString(),
+          amountUnit: 'satoshi',
+          status: tx.blockHeight ? 'confirmed' : 'pending',
+          blockHeight: tx.blockHeight ?? null,
+          fee: tx.fee ?? null,
+          explorerUrl: tx.txId
+            ? `https://www.blockchain.com/explorer/transactions/btc/${tx.txId}`
+            : null
+        };
+      });
+
+      return {
+        success: true,
+        source: 'Blockchain.com',
+        demo: false,
+        chain: 'bitcoin',
+        address,
+        balance: String(wallet.confirmed ?? 0),
+        unconfirmedBalance: String(wallet.unconfirmed ?? 0),
+        balanceUnit: 'satoshi',
+        transactionCount: wallet.txCount ?? 0,
+        totalReceived: String(wallet.received ?? 0),
+        transactions,
+        note: 'Public blockchain data only. Wallet activity does not identify its owner or prove fraud.'
+      };
+    }
+
+    // ETHEREUM
+    if (!/^0x[a-fA-F0-9]{40}$/.test(address)) {
+      throw new Error('Invalid Ethereum wallet address');
+    }
+
+    const wallet = await apiRequest('/eth/address', {
+      network: 'ETH',
+      address,
+      page: 0,
+      size: 10
+    });
+
+    const transactions = (wallet.transactions || []).map(tx => {
+      let direction = 'unknown';
+
+      if (tx.from?.toLowerCase() === address.toLowerCase()) {
+        direction = 'outgoing';
+      } else if (tx.to?.toLowerCase() === address.toLowerCase()) {
+        direction = 'incoming';
+      }
+
+      return {
+        hash: tx.hash || null,
+        timestamp: tx.timestamp
+  ? new Date(
+      Number(tx.timestamp) > 1000000000000
+        ? Number(tx.timestamp)
+        : Number(tx.timestamp) * 1000
+    ).toISOString()
+  : null,
+        direction,
+        amount: String(tx.value ?? '0'),
+        amountUnit: 'wei',
+        status: tx.success === true
+          ? 'confirmed'
+          : tx.success === false
+            ? 'failed'
+            : 'unknown',
+        from: tx.from || null,
+        to: tx.to || null,
+        success: tx.success ?? null,
+        blockNumber: tx.blockNumber ?? null,
+        explorerUrl: tx.hash
+          ? `https://etherscan.io/tx/${tx.hash}`
+          : null
+      };
+    });
+
+    return {
+      success: true,
+      source: 'Blockchain.com',
+      demo: false,
+      chain: 'ethereum',
+      address,
+      balance: String(wallet.balance ?? '0'),
+      balanceUnit: 'wei',
+      transactionCount: Number(wallet.transactionCount || 0),
+      totalReceived: wallet.totalReceived ?? null,
+      totalSent: wallet.totalSent ?? null,
+      transactions,
+      note: 'Public blockchain data only. Wallet activity does not identify its owner or prove fraud.'
+    };
+
+  } catch (error) {
+    console.error('Blockchain.com Wallet Error:', error.message);
+    throw new Error(error.message || 'Wallet lookup failed');
+  }
+};
+
